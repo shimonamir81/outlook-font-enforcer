@@ -5,13 +5,16 @@
   <meta http-equiv="X-UA-Compatible" content="IE=Edge">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Outgoing Font Enforcer</title>
-  <link rel="stylesheet" href="taskpane.css">
+  <link rel="stylesheet" href="taskpane.css?v=1.1.0">
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-  <script defer src="taskpane.js"></script>
+  <script defer src="taskpane.js?v=1.1.0"></script>
 </head>
 <body>
   <main class="card">
-    <h1>Outgoing Font Enforcer</h1>
+    <div style="display:flex;justify-content:space-between;gap:12px;align-items:baseline;">
+      <h1>Outgoing Font Enforcer</h1>
+      <span id="version" style="font-size:12px;opacity:.7"></span>
+    </div>
     <p class="intro">Choose the font that should be enforced automatically when you send.</p>
 
     <label for="fontInput">Target font</label>
@@ -39,6 +42,9 @@
 
     <button id="saveButton" type="button">Save target font</button>
     <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <h2 style="font-size:14px;margin-top:24px;">Last automatic send run</h2>
+    <p id="diagnostic" class="note" style="word-break:break-word;"></p>
 
     <p class="note">You can choose a listed font or type another font name. The recipient must have that font installed to render it exactly.</p>
   </main>

@@ -2,11 +2,13 @@
 (function () {
   "use strict";
 
+  const VERSION = "1.1.0";
   const STORAGE_KEY = "sfe.targetFont";
+  const LAST_RUN_KEY = "sfe.lastRun";
   const DEFAULT_FONT = "Calibri";
   const NOTIFICATION_KEY = "SFE_SendBlocked";
-  const STYLE_MARKER = "sfe-font-style-v1";
-  const REPLY_WRAPPER = "sfe-current-reply-v1";
+  const STYLE_MARKER = "sfe-font-style-v2";
+  const WRAPPER_CLASS = "sfe-authored-content-v2";
 
   class SafeBlockError extends Error {
     constructor(message) {
@@ -15,10 +17,7 @@
     }
   }
 
-  Office.initialize = function () {
-    // Required by the ItemSend function-file runtime.
-  };
-
+  // ItemSend handlers must exist in the global namespace when Office initializes.
   window.enforceFontOnSend = function enforceFontOnSend(event) {
     let completed = false;
 
@@ -28,14 +27,32 @@
       event.completed({ allowEvent: allowEvent });
     }
 
+    recordRun({
+      version: VERSION,
+      status: "started",
+      time: new Date().toISOString()
+    });
+
     runEnforcement()
-      .then(function () {
+      .then(function (details) {
+        recordRun(Object.assign({
+          version: VERSION,
+          status: "success",
+          time: new Date().toISOString()
+        }, details || {}));
         finish(true);
       })
       .catch(function (error) {
         const message = error instanceof SafeBlockError
           ? error.message
           : "Font Enforcer could not safely apply the selected target font. The message was not sent.";
+
+        recordRun({
+          version: VERSION,
+          status: "blocked",
+          time: new Date().toISOString(),
+          error: message
+        });
 
         showError(message)
           .catch(function () { /* Notification is best effort. */ })
@@ -44,6 +61,9 @@
           });
       });
   };
+
+  // Keep Office initialization explicit for the ItemSend function-file runtime.
+  Office.initialize = function () {};
 
   async function runEnforcement() {
     const item = Office.context.mailbox.item;
@@ -62,18 +82,15 @@
     const composeType = String(composeInfo.composeType || "");
 
     if (composeType === "newMail") {
-      await enforceNewMail(item, targetFont);
-      return;
+      return enforceNewMail(item, targetFont);
     }
 
     if (composeType === "reply") {
-      await enforceReply(item, targetFont);
-      return;
+      return enforceReply(item, targetFont);
     }
 
     if (composeType === "forward") {
-      await enforceForward(item, targetFont);
-      return;
+      return enforceForward(item, targetFont);
     }
 
     throw new SafeBlockError("Font Enforcer could not identify this compose mode, so the message was not sent.");
@@ -81,13 +98,22 @@
 
   async function enforceNewMail(item, targetFont) {
     const fullHtml = await getBodyHtml(item);
-    await injectStyleOnce(item, fullHtml, buildWholeMessageStyle(targetFont), targetFont);
+    const transformed = transformAuthoredHtml(fullHtml, targetFont);
+
+    // A new message has no quoted history. setAsync is therefore the strongest way to
+    // enforce the target font instead of relying on a body-level stylesheet surviving send.
+    await setBodyHtml(item, transformed);
+
+    return {
+      composeType: "newMail",
+      font: targetFont,
+      method: "setAsync-full-new-message",
+      hadImages: containsImageLikeContent(fullHtml)
+    };
   }
 
   async function enforceReply(item, targetFont) {
-    if (!Office.MailboxEnums || !Office.MailboxEnums.BodyMode || !Office.MailboxEnums.BodyMode.HostConfig) {
-      throw new SafeBlockError("This Outlook build does not expose safe current-reply isolation. Update new Outlook and try again.");
-    }
+    requireHostConfig();
 
     const currentReply = await getBodyHtml(item, Office.MailboxEnums.BodyMode.HostConfig);
 
@@ -97,53 +123,102 @@
       );
     }
 
-    // If the current reply contains no images, it is safe to replace only that isolated
-    // reply fragment. This is the strongest way to override arbitrary pasted font markup.
-    if (!containsImageLikeContent(currentReply)) {
-      if (currentReply.indexOf('data-sfe-wrapper="' + REPLY_WRAPPER + '"') !== -1) {
-        return;
-      }
+    const transformed = transformAuthoredHtml(currentReply, targetFont);
+    await setReplyHtml(item, transformed);
 
-      const wrappedReply = buildReplyFragment(currentReply, targetFont);
-      await setReplyHtml(item, wrappedReply);
-      return;
-    }
-
-    // A signature logo or pasted image can be part of the current reply. Avoid even an
-    // isolated setAsync in that case and use CSS-only targeting instead.
-    const fullHtml = await getBodyHtml(item);
-    const historyIndex = findHistoryBoundary(fullHtml);
-    const historyHtml = historyIndex >= 0 ? fullHtml.slice(historyIndex) : "";
-
-    ensureSelectiveCssIsSafe(currentReply, historyHtml);
-    await injectStyleOnce(item, fullHtml, buildSelectiveStyle(targetFont), targetFont);
+    return {
+      composeType: "reply",
+      font: targetFont,
+      method: "setAsync-HostConfig-current-reply",
+      hadImages: containsImageLikeContent(currentReply)
+    };
   }
 
   async function enforceForward(item, targetFont) {
+    // Microsoft documents BodyMode.HostConfig for replies, not forwards. Rewriting a
+    // forward's full body is not acceptable because quoted inline images can be damaged.
+    // Keep the forward path non-destructive: target only Outlook's authored-content markers.
     const fullHtml = await getBodyHtml(item);
     const historyIndex = findHistoryBoundary(fullHtml);
-
-    // BodyMode.HostConfig is not documented as a forward-isolation API. For forwards we
-    // therefore never replace or globally restyle the body. If Outlook exposes no known
-    // history boundary, selective targeting must still cover every visible text node;
-    // otherwise the send is blocked rather than risking forwarded content.
     const currentHtml = historyIndex >= 0 ? fullHtml.slice(0, historyIndex) : fullHtml;
     const historyHtml = historyIndex >= 0 ? fullHtml.slice(historyIndex) : "";
 
     ensureSelectiveCssIsSafe(currentHtml, historyHtml);
     await injectStyleOnce(item, fullHtml, buildSelectiveStyle(targetFont), targetFont);
+
+    return {
+      composeType: "forward",
+      font: targetFont,
+      method: "prependAsync-selective-css-no-history-rewrite",
+      hadImages: containsImageLikeContent(historyHtml)
+    };
+  }
+
+  function requireHostConfig() {
+    if (!Office.MailboxEnums || !Office.MailboxEnums.BodyMode || Office.MailboxEnums.BodyMode.HostConfig === undefined) {
+      throw new SafeBlockError("This Outlook build does not expose safe current-reply isolation. Update new Outlook and try again.");
+    }
+  }
+
+  function transformAuthoredHtml(html, targetFont) {
+    const doc = parseHtml(html);
+    const family = cssFontFamily(targetFont);
+    const fontName = cssString(targetFont);
+
+    // Add a stylesheet with !important as the primary supported formatting mechanism.
+    const style = doc.createElement("style");
+    style.id = STYLE_MARKER;
+    style.setAttribute("data-sfe-font", targetFont);
+    style.textContent = [
+      "." + WRAPPER_CLASS + ", ." + WRAPPER_CLASS + " * {",
+      "font-family:" + family + " !important;",
+      "mso-ascii-font-family:\"" + fontName + "\" !important;",
+      "mso-hansi-font-family:\"" + fontName + "\" !important;",
+      "mso-bidi-font-family:\"" + fontName + "\" !important;",
+      "}"
+    ].join("");
+
+    const wrapper = doc.createElement("div");
+    wrapper.className = WRAPPER_CLASS;
+    wrapper.setAttribute("data-sfe-version", VERSION);
+    wrapper.setAttribute("data-sfe-font", targetFont);
+
+    // Move the fragment nodes into one scoped wrapper without touching image src values.
+    while (doc.body.firstChild) {
+      wrapper.appendChild(doc.body.firstChild);
+    }
+    doc.body.appendChild(style);
+    doc.body.appendChild(wrapper);
+
+    // New Outlook itself commonly emits inline font-family declarations. The Office.js
+    // docs recommend internal CSS, but normalizing existing font-family declarations too
+    // makes the result more resilient across receiving clients that discard <style> blocks.
+    const all = wrapper.querySelectorAll("*");
+    all.forEach(function (el) {
+      const tag = String(el.tagName || "").toLowerCase();
+      if (tag === "style" || tag === "script" || tag === "meta" || tag === "link") return;
+
+      if (el.hasAttribute("style")) {
+        try {
+          el.style.setProperty("font-family", targetFont + ", Segoe UI, Arial, sans-serif", "important");
+        } catch (e) { /* Leave malformed style attributes unchanged. */ }
+      }
+
+      if (tag === "font") {
+        el.setAttribute("face", targetFont);
+      }
+    });
+
+    return doc.body.innerHTML;
   }
 
   function ensureSelectiveCssIsSafe(currentHtml, historyHtml) {
     const currentDoc = parseHtml(currentHtml);
     const historyDoc = parseHtml(historyHtml);
 
-    // Outlook currently marks newly-authored content with elementToProof and uses Signature
-    // for its signature block. Historical Outlook markup normally gets x_ prefixes. We only
-    // use these exact selectors when they are absent from the historical section.
     if (historyDoc.querySelector(".elementToProof, #Signature")) {
       throw new SafeBlockError(
-        "Font Enforcer found ambiguous Outlook formatting markers inside the quoted/forwarded history. It did not modify the message, to protect the historical content and images."
+        "Font Enforcer found ambiguous Outlook formatting markers inside the forwarded history. It did not modify the message, to protect the historical content and images."
       );
     }
 
@@ -155,42 +230,9 @@
 
     if (uncovered) {
       throw new SafeBlockError(
-        "Font Enforcer could not safely isolate all newly-authored text from the historical content. It did not modify the message."
+        "Font Enforcer could not safely isolate all newly-authored text from the forwarded history. It did not modify the message."
       );
     }
-  }
-
-  function buildReplyFragment(currentReply, targetFont) {
-    const family = cssFontFamily(targetFont);
-    const escapedAttribute = escapeHtmlAttribute(targetFont);
-    return [
-      '<style id="' + STYLE_MARKER + '" data-sfe-font="' + escapedAttribute + '">',
-      '.sfe-current-reply, .sfe-current-reply * {',
-      'font-family:' + family + ' !important;',
-      'mso-ascii-font-family:"' + cssString(targetFont) + '" !important;',
-      'mso-hansi-font-family:"' + cssString(targetFont) + '" !important;',
-      'mso-bidi-font-family:"' + cssString(targetFont) + '" !important;',
-      '}',
-      '</style>',
-      '<div class="sfe-current-reply" data-sfe-wrapper="' + REPLY_WRAPPER + '">',
-      currentReply,
-      '</div>'
-    ].join("");
-  }
-
-  function buildWholeMessageStyle(targetFont) {
-    const family = cssFontFamily(targetFont);
-    const f = cssString(targetFont);
-    return [
-      '<style id="' + STYLE_MARKER + '" data-sfe-font="' + escapeHtmlAttribute(targetFont) + '">',
-      'body, body * {',
-      'font-family:' + family + ' !important;',
-      'mso-ascii-font-family:"' + f + '" !important;',
-      'mso-hansi-font-family:"' + f + '" !important;',
-      'mso-bidi-font-family:"' + f + '" !important;',
-      '}',
-      '</style>'
-    ].join("");
   }
 
   function buildSelectiveStyle(targetFont) {
@@ -231,8 +273,8 @@
   }
 
   function containsHistoryMarker(html) {
-    return /\bid\s*=\s*["'](?:x_)?(?:divRplyFwdMsg|appendonsend|OLK_SRC_BODY_SECTION)["']/i.test(html) ||
-      /\bname\s*=\s*["']_MailOriginal["']/i.test(html);
+    return /\bid\s*=\s*["'](?:x_)?(?:divRplyFwdMsg|appendonsend|OLK_SRC_BODY_SECTION)["']/i.test(html || "") ||
+      /\bname\s*=\s*["']_MailOriginal["']/i.test(html || "");
   }
 
   function findHistoryBoundary(html) {
@@ -246,7 +288,7 @@
     let earliest = -1;
     patterns.forEach(function (pattern) {
       pattern.lastIndex = 0;
-      const match = pattern.exec(html);
+      const match = pattern.exec(html || "");
       if (match) {
         const tagStart = html.lastIndexOf("<", match.index);
         const boundary = tagStart >= 0 ? tagStart : match.index;
@@ -340,7 +382,7 @@
   function getBodyHtml(item, bodyMode) {
     return new Promise(function (resolve, reject) {
       const options = {};
-      if (bodyMode) options.bodyMode = bodyMode;
+      if (bodyMode !== undefined) options.bodyMode = bodyMode;
 
       item.body.getAsync(Office.CoercionType.Html, options, function (result) {
         if (result.status === Office.AsyncResultStatus.Succeeded) {
@@ -349,6 +391,22 @@
           reject(new SafeBlockError("Font Enforcer could not read the message body safely."));
         }
       });
+    });
+  }
+
+  function setBodyHtml(item, html) {
+    return new Promise(function (resolve, reject) {
+      item.body.setAsync(
+        html,
+        { coercionType: Office.CoercionType.Html },
+        function (result) {
+          if (result.status === Office.AsyncResultStatus.Succeeded) {
+            resolve();
+          } else {
+            reject(new SafeBlockError("Font Enforcer could not update the new message body, so the message was not sent."));
+          }
+        }
+      );
     });
   }
 
@@ -385,6 +443,14 @@
         }
       );
     });
+  }
+
+  function recordRun(details) {
+    try {
+      localStorage.setItem(LAST_RUN_KEY, JSON.stringify(details || {}));
+    } catch (e) {
+      // Diagnostics are best effort only.
+    }
   }
 
   function clearErrorNotification() {

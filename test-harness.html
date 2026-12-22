@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><body><pre id="out">running</pre><script>
+const tests=[];
+let currentItem=null;
+window.Office={
+  initialize:null,
+  AsyncResultStatus:{Succeeded:'succeeded',Failed:'failed'},
+  CoercionType:{Html:'html',Text:'text'},
+  MailboxEnums:{BodyMode:{HostConfig:'hostConfig'}},
+  context:{mailbox:{get item(){return currentItem;}}, roamingSettings:{get(){return null;}}}
+};
+function mkItem(cfg){
+  const ops=[];
+  const item={
+    body:{
+      getAsync(type,options,cb){if(typeof options==='function'){cb=options;options={};} const h=options&&options.bodyMode==='hostConfig'?cfg.current:cfg.full; cb({status:'succeeded',value:h||''});},
+      setAsync(data,options,cb){ops.push({op:'set',data,options}); cb({status:'succeeded'});},
+      prependAsync(data,options,cb){ops.push({op:'prepend',data,options}); cb({status:'succeeded'});}
+    },
+    getComposeTypeAsync(cb){cb({status:'succeeded',value:{composeType:cfg.type,coercionType:'html'}});},
+    notificationMessages:{removeAsync(k,cb){cb({status:'succeeded'});},addAsync(k,msg,cb){ops.push({op:'notify',msg});cb({status:'succeeded'});}}
+  };
+  return {item,ops};
+}
+async function run(name,cfg,check){
+  const m=mkItem(cfg); currentItem=m.item;
+  const result=await new Promise(resolve=>window.enforceFontOnSend({completed:r=>resolve(r)}));
+  let pass=false, detail='';
+  try{pass=!!check(result,m.ops);detail=JSON.stringify({result,ops:m.ops.map(x=>({op:x.op,mode:x.options&&x.options.bodyMode,hasStyle:x.data&&x.data.includes('sfe-font-style-v1'),hasHistory:x.data&&x.data.includes('OLD_HISTORY')}))});}catch(e){detail=e.stack;}
+  tests.push({name,pass,detail});
+}
+</script><script src="commands/commands.js"></script><script>
+(async()=>{
+  localStorage.setItem('sfe.targetFont','Arial');
+  await run('new mail', {type:'newMail',full:'<div>Hello שלום</div><img src="cid:new">'}, (r,o)=>r.allowEvent===true&&o.some(x=>x.op==='prepend')&&!o.some(x=>x.op==='set'));
+  await run('reply no image', {type:'reply',current:'<div class="elementToProof"><span style="font-family:Comic Sans MS">Hello שלום</span></div>',full:'<div class="elementToProof">Hello</div><div id="divRplyFwdMsg"></div><div class="x_elementToProof">OLD_HISTORY</div>'}, (r,o)=>r.allowEvent===true&&o.filter(x=>x.op==='set').length===1&&o.find(x=>x.op==='set').options.bodyMode==='hostConfig'&&!o.find(x=>x.op==='set').data.includes('OLD_HISTORY'));
+  await run('reply with image', {type:'reply',current:'<div class="elementToProof">Hello<img src="cid:sig"></div><div id="Signature"><img src="cid:logo"></div>',full:'<div class="elementToProof">Hello<img src="cid:sig"></div><div id="Signature"><img src="cid:logo"></div><div id="divRplyFwdMsg"></div><div class="x_elementToProof">OLD_HISTORY<img src="cid:old"></div>'}, (r,o)=>r.allowEvent===true&&o.some(x=>x.op==='prepend')&&!o.some(x=>x.op==='set'));
+  await run('forward safe', {type:'forward',full:'<div class="elementToProof">My note שלום</div><div id="Signature">Me</div><div id="divRplyFwdMsg"></div><div class="x_elementToProof">OLD_HISTORY<img src="cid:old"></div>'}, (r,o)=>r.allowEvent===true&&o.some(x=>x.op==='prepend')&&!o.some(x=>x.op==='set'));
+  await run('forward ambiguous history blocks', {type:'forward',full:'<div class="elementToProof">My note</div><div id="divRplyFwdMsg"></div><div class="elementToProof">OLD_HISTORY</div>'}, (r,o)=>r.allowEvent===false&&o.some(x=>x.op==='notify')&&!o.some(x=>x.op==='set'));
+  document.getElementById('out').textContent=tests.map(t=>(t.pass?'PASS ':'FAIL ')+t.name+' '+t.detail).join('\n');
+})();
+</script>
