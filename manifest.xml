@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<OfficeApp
+  xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+  xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
+  xsi:type="MailApp">
+
+  <Id>9ba5e97e-b139-4b57-95cc-20041c04d84d</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>Shimon Amir</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="Outgoing Font Enforcer"/>
+  <Description DefaultValue="Automatically enforces your selected target font on newly-authored outgoing email text."/>
+  <IconUrl DefaultValue="https://shimonamir81.github.io/outlook-font-enforcer/assets/icon-64.png"/>
+  <HighResolutionIconUrl DefaultValue="https://shimonamir81.github.io/outlook-font-enforcer/assets/icon-128.png"/>
+  <SupportUrl DefaultValue="https://shimonamir81.github.io/outlook-font-enforcer/"/>
+
+  <AppDomains>
+    <AppDomain>https://shimonamir81.github.io</AppDomain>
+  </AppDomains>
+
+  <Hosts>
+    <Host Name="Mailbox"/>
+  </Hosts>
+
+  <Requirements>
+    <Sets>
+      <Set Name="Mailbox" MinVersion="1.10"/>
+    </Sets>
+  </Requirements>
+
+  <FormSettings>
+    <Form xsi:type="ItemEdit">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="https://shimonamir81.github.io/outlook-font-enforcer/taskpane/taskpane.html"/>
+      </DesktopSettings>
+    </Form>
+  </FormSettings>
+
+  <Permissions>ReadWriteItem</Permissions>
+
+  <Rule xsi:type="RuleCollection" Mode="Or">
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Edit"/>
+  </Rule>
+
+  <DisableEntityHighlighting>false</DisableEntityHighlighting>
+
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides/1.1" xsi:type="VersionOverridesV1_1">
+      <Requirements>
+        <bt:Sets DefaultMinVersion="1.10">
+          <bt:Set Name="Mailbox"/>
+        </bt:Sets>
+      </Requirements>
+
+      <Hosts>
+        <Host xsi:type="MailHost">
+          <DesktopFormFactor>
+            <FunctionFile resid="Commands.Url"/>
+
+            <ExtensionPoint xsi:type="MessageComposeCommandSurface">
+              <OfficeTab id="TabDefault">
+                <Group id="FontEnforcer.Group">
+                  <Label resid="Group.Label"/>
+                  <Control xsi:type="Button" id="FontEnforcer.SettingsButton">
+                    <Label resid="Settings.Label"/>
+                    <Supertip>
+                      <Title resid="Settings.Label"/>
+                      <Description resid="Settings.Tooltip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon.16"/>
+                      <bt:Image size="32" resid="Icon.32"/>
+                      <bt:Image size="80" resid="Icon.80"/>
+                    </Icon>
+                    <Action xsi:type="ShowTaskpane">
+                      <SourceLocation resid="Taskpane.Url"/>
+                    </Action>
+                  </Control>
+                </Group>
+              </OfficeTab>
+            </ExtensionPoint>
+
+            <ExtensionPoint xsi:type="Events">
+              <Event Type="ItemSend" FunctionExecution="synchronous" FunctionName="enforceFontOnSend"/>
+            </ExtensionPoint>
+          </DesktopFormFactor>
+        </Host>
+      </Hosts>
+
+      <Resources>
+        <bt:Images>
+          <bt:Image id="Icon.16" DefaultValue="https://shimonamir81.github.io/outlook-font-enforcer/assets/icon-16.png"/>
+          <bt:Image id="Icon.32" DefaultValue="https://shimonamir81.github.io/outlook-font-enforcer/assets/icon-32.png"/>
+          <bt:Image id="Icon.80" DefaultValue="https://shimonamir81.github.io/outlook-font-enforcer/assets/icon-80.png"/>
+        </bt:Images>
+        <bt:Urls>
+          <bt:Url id="Commands.Url" DefaultValue="https://shimonamir81.github.io/outlook-font-enforcer/commands/commands.html"/>
+          <bt:Url id="Taskpane.Url" DefaultValue="https://shimonamir81.github.io/outlook-font-enforcer/taskpane/taskpane.html"/>
+        </bt:Urls>
+        <bt:ShortStrings>
+          <bt:String id="Group.Label" DefaultValue="Font Enforcer"/>
+          <bt:String id="Settings.Label" DefaultValue="Target font"/>
+        </bt:ShortStrings>
+        <bt:LongStrings>
+          <bt:String id="Settings.Tooltip" DefaultValue="Choose the font to enforce automatically when you send."/>
+        </bt:LongStrings>
+      </Resources>
+    </VersionOverrides>
+  </VersionOverrides>
+</OfficeApp>

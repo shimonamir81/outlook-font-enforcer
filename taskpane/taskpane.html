@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Outgoing Font Enforcer</title>
+  <link rel="stylesheet" href="taskpane.css">
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <script defer src="taskpane.js"></script>
+</head>
+<body>
+  <main class="card">
+    <h1>Outgoing Font Enforcer</h1>
+    <p class="intro">Choose the font that should be enforced automatically when you send.</p>
+
+    <label for="fontInput">Target font</label>
+    <input id="fontInput" list="fontOptions" autocomplete="off" value="Calibri" maxlength="80">
+    <datalist id="fontOptions">
+      <option value="Calibri"></option>
+      <option value="Aptos"></option>
+      <option value="Arial"></option>
+      <option value="Arial Hebrew"></option>
+      <option value="Segoe UI"></option>
+      <option value="Tahoma"></option>
+      <option value="Verdana"></option>
+      <option value="Trebuchet MS"></option>
+      <option value="Georgia"></option>
+      <option value="Times New Roman"></option>
+      <option value="Courier New"></option>
+      <option value="David"></option>
+      <option value="Narkisim"></option>
+    </datalist>
+
+    <div class="preview" id="preview">
+      <div>The quick brown fox jumps over the lazy dog.</div>
+      <div dir="rtl">דוגמה בעברית - שלום עולם</div>
+    </div>
+
+    <button id="saveButton" type="button">Save target font</button>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <p class="note">You can choose a listed font or type another font name. The recipient must have that font installed to render it exactly.</p>
+  </main>
+</body>
+</html>
